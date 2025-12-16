@@ -60,6 +60,23 @@ interface ParsedPRData {
   files?: PRFile[];
 }
 
+interface StreamEvent {
+  event?: string;
+  name?: string;
+  data?: {
+    input?: unknown;
+    output?: unknown;
+    chunk?: {
+      content?: unknown;
+    };
+  };
+}
+
+interface FormattedStreamEvent {
+  type: string;
+  data: Record<string, unknown> | null;
+}
+
 @Injectable()
 export class ReviewService {
   constructor(private codeReviewAgent: CodeReviewAgent) {}
@@ -174,5 +191,184 @@ export class ReviewService {
         error: error instanceof Error ? error.message : 'Unknown error',
       };
     }
+  }
+
+  async *streamReviewPullRequest(
+    owner: string,
+    repo: string,
+    prNumber: number,
+  ): AsyncGenerator<FormattedStreamEvent, void, unknown> {
+    try {
+      const stream = this.codeReviewAgent.streamReviewPullRequest(
+        owner,
+        repo,
+        prNumber,
+      );
+
+      for await (const event of stream) {
+        // Format event for frontend consumption (similar to Cursor)
+        const formattedEvent = this.formatStreamEvent(event);
+        if (formattedEvent) {
+          yield formattedEvent;
+        }
+      }
+
+      // Send completion event
+      yield {
+        type: 'done',
+        data: null,
+      };
+    } catch (error) {
+      yield {
+        type: 'error',
+        data: {
+          message:
+            error instanceof Error ? error.message : 'Unknown error occurred',
+        },
+      };
+    }
+  }
+
+  private formatStreamEvent(event: StreamEvent): FormattedStreamEvent | null {
+    // Handle different event types from LangGraph streamEvents
+    const eventType = event?.event;
+    const eventName = event?.name;
+
+    // Tool call start
+    if (eventType === 'on_tool_start' && eventName) {
+      const toolDisplayName = this.getToolDisplayName(eventName);
+      return {
+        type: 'tool_call',
+        data: {
+          tool: eventName,
+          toolDisplayName: toolDisplayName,
+          status: 'started',
+          input: event.data?.input ?? null,
+          message: `Calling ${toolDisplayName}...`,
+        },
+      };
+    }
+
+    // Tool call end (with result)
+    if (eventType === 'on_tool_end' && eventName) {
+      let toolResult: unknown = event.data?.output;
+
+      // Try to parse JSON if it's a string
+      if (typeof toolResult === 'string') {
+        try {
+          toolResult = JSON.parse(toolResult);
+        } catch {
+          // Keep as string if not valid JSON
+        }
+      }
+
+      const toolDisplayName = this.getToolDisplayName(eventName);
+      return {
+        type: 'tool_result',
+        data: {
+          tool: eventName,
+          toolDisplayName: toolDisplayName,
+          status: 'completed',
+          result: toolResult,
+          message: `${toolDisplayName} completed`,
+        },
+      };
+    }
+
+    // AI message chunk (streaming text)
+    if (eventType === 'on_chain_stream' && eventName === '__end__') {
+      const content = event.data?.chunk?.content;
+      if (content) {
+        return {
+          type: 'ai_message',
+          data: {
+            content:
+              typeof content === 'string' ? content : JSON.stringify(content),
+            delta: typeof content === 'string' ? content : '',
+          },
+        };
+      }
+    }
+
+    // AI message token (for streaming tokens)
+    if (eventType === 'on_chain_stream') {
+      const content = event.data?.chunk?.content;
+      if (content && typeof content === 'string') {
+        return {
+          type: 'ai_token',
+          data: {
+            content: content,
+          },
+        };
+      }
+    }
+
+    // Agent step (status updates)
+    if (eventType === 'on_chain_start' && eventName) {
+      return {
+        type: 'status',
+        data: {
+          status: eventName,
+          message: this.getStatusMessage(eventName),
+        },
+      };
+    }
+
+    // LLM start (when AI is thinking)
+    if (eventType === 'on_llm_start') {
+      return {
+        type: 'status',
+        data: {
+          status: 'thinking',
+          message: 'AI is analyzing...',
+        },
+      };
+    }
+
+    // LLM token (streaming AI response)
+    if (eventType === 'on_llm_stream') {
+      const content = event.data?.chunk?.content;
+      if (content && typeof content === 'string') {
+        return {
+          type: 'ai_token',
+          data: {
+            content: content,
+          },
+        };
+      }
+    }
+
+    // LLM end (AI finished generating)
+    if (eventType === 'on_llm_end') {
+      return {
+        type: 'status',
+        data: {
+          status: 'ai_complete',
+          message: 'AI analysis complete',
+        },
+      };
+    }
+
+    return null;
+  }
+
+  private getToolDisplayName(toolName: string): string {
+    const displayNames: Record<string, string> = {
+      fetch_pr_changes: 'Fetching PR Changes',
+      security_checker: 'Security Analysis',
+      code_analyzer: 'Code Quality Analysis',
+      performance_analyzer: 'Performance Analysis',
+      generate_report: 'Generating Report',
+    };
+    return displayNames[toolName] || toolName;
+  }
+
+  private getStatusMessage(status: string): string {
+    const messages: Record<string, string> = {
+      agent: 'Agent is processing...',
+      llm: 'AI is analyzing...',
+      tool: 'Executing tool...',
+    };
+    return messages[status] || `Processing: ${status}`;
   }
 }

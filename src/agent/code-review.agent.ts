@@ -131,12 +131,43 @@ Provide actionable feedback with code examples.`;
     };
 
     try {
+      // Use streamEvents to get all events, filtering will be done in service layer
       const stream = agent.streamEvents(input, {
         version: 'v2',
       });
 
       for await (const event of stream) {
-        yield event;
+        // Filter events here to only yield meaningful ones
+        const eventType = (event as { event?: string }).event;
+        const runType = (event as { name?: string }).name;
+
+        // Include tool start/end events
+        if (eventType === 'on_tool_start' || eventType === 'on_tool_end') {
+          yield event as Record<string, unknown>;
+          continue;
+        }
+
+        // Include LLM start/stream/end events for AI thinking
+        if (
+          eventType === 'on_llm_start' ||
+          eventType === 'on_llm_stream' ||
+          eventType === 'on_llm_end'
+        ) {
+          yield event as Record<string, unknown>;
+          continue;
+        }
+
+        // Include chain start for agent steps (but filter out internal ones)
+        if (eventType === 'on_chain_start' || eventType === 'on_chain_end') {
+          // Only include meaningful chain events
+          if (
+            runType === 'agent' ||
+            runType === 'tools' ||
+            runType === '__end__'
+          ) {
+            yield event as Record<string, unknown>;
+          }
+        }
       }
     } catch (error) {
       const errorMessage =

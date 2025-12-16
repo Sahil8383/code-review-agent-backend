@@ -198,6 +198,10 @@ export class ReviewService {
     repo: string,
     prNumber: number,
   ): AsyncGenerator<FormattedStreamEvent, void, unknown> {
+    let finalReport: ReviewReport | null = null;
+    let prInfo: PRInfo | null = null;
+    const analysisResults: Record<string, unknown> = {};
+
     try {
       const stream = this.codeReviewAgent.streamReviewPullRequest(
         owner,
@@ -206,17 +210,71 @@ export class ReviewService {
       );
 
       for await (const event of stream) {
-        // Format event for frontend consumption (similar to Cursor)
+        // Format event for frontend consumption
         const formattedEvent = this.formatStreamEvent(event);
         if (formattedEvent) {
+          // Extract data for final report
+          if (
+            formattedEvent.type === 'status' &&
+            formattedEvent.data?.status === 'tool_complete'
+          ) {
+            const toolName = formattedEvent.data?.tool as string | undefined;
+            const result = formattedEvent.data?.result;
+
+            if (toolName === 'fetch_pr_changes' && result) {
+              try {
+                const prData =
+                  typeof result === 'string'
+                    ? (JSON.parse(result) as ParsedPRData)
+                    : (result as ParsedPRData);
+                prInfo = {
+                  title: prData.title || '',
+                  author: prData.author || '',
+                  filesCount: prData.filesCount || 0,
+                  totalChanges: prData.totalChanges || 0,
+                  files: prData.files || [],
+                };
+              } catch {
+                // Ignore parsing errors
+              }
+            } else if (toolName === 'generate_report' && result) {
+              try {
+                const reportData =
+                  typeof result === 'string'
+                    ? (JSON.parse(result) as ReviewReport)
+                    : (result as ReviewReport);
+                finalReport = reportData;
+              } catch {
+                // Ignore parsing errors
+              }
+            } else if (result && toolName) {
+              // Store analysis results
+              analysisResults[toolName] = result;
+            }
+          }
+
           yield formattedEvent;
         }
+      }
+
+      // Send final report if available
+      if (finalReport) {
+        yield {
+          type: 'final_report',
+          data: {
+            report: finalReport,
+            prInfo: prInfo,
+          },
+        };
       }
 
       // Send completion event
       yield {
         type: 'done',
-        data: null,
+        data: {
+          report: finalReport,
+          prInfo: prInfo,
+        },
       };
     } catch (error) {
       yield {
@@ -234,22 +292,23 @@ export class ReviewService {
     const eventType = event?.event;
     const eventName = event?.name;
 
-    // Tool call start
+    // Tool call start - provide clear one-liner message
     if (eventType === 'on_tool_start' && eventName) {
       const toolDisplayName = this.getToolDisplayName(eventName);
+      const message = this.getToolStartMessage(eventName, event.data?.input);
+
       return {
-        type: 'tool_call',
+        type: 'status',
         data: {
+          status: 'tool_start',
           tool: eventName,
           toolDisplayName: toolDisplayName,
-          status: 'started',
-          input: event.data?.input ?? null,
-          message: `Calling ${toolDisplayName}...`,
+          message: message,
         },
       };
     }
 
-    // Tool call end (with result)
+    // Tool call end (with result) - provide summary of what was found
     if (eventType === 'on_tool_end' && eventName) {
       let toolResult: unknown = event.data?.output;
 
@@ -263,72 +322,35 @@ export class ReviewService {
       }
 
       const toolDisplayName = this.getToolDisplayName(eventName);
-      return {
-        type: 'tool_result',
-        data: {
-          tool: eventName,
-          toolDisplayName: toolDisplayName,
-          status: 'completed',
-          result: toolResult,
-          message: `${toolDisplayName} completed`,
-        },
-      };
-    }
+      const message = this.getToolResultMessage(eventName, toolResult);
 
-    // AI message chunk (streaming text)
-    if (eventType === 'on_chain_stream' && eventName === '__end__') {
-      const content = event.data?.chunk?.content;
-      if (content) {
-        return {
-          type: 'ai_message',
-          data: {
-            content:
-              typeof content === 'string' ? content : JSON.stringify(content),
-            delta: typeof content === 'string' ? content : '',
-          },
-        };
-      }
-    }
-
-    // AI message token (for streaming tokens)
-    if (eventType === 'on_chain_stream') {
-      const content = event.data?.chunk?.content;
-      if (content && typeof content === 'string') {
-        return {
-          type: 'ai_token',
-          data: {
-            content: content,
-          },
-        };
-      }
-    }
-
-    // Agent step (status updates)
-    if (eventType === 'on_chain_start' && eventName) {
       return {
         type: 'status',
         data: {
-          status: eventName,
-          message: this.getStatusMessage(eventName),
+          status: 'tool_complete',
+          tool: eventName,
+          toolDisplayName: toolDisplayName,
+          message: message,
+          result: toolResult,
         },
       };
     }
 
-    // LLM start (when AI is thinking)
+    // LLM start (when AI is thinking/planning)
     if (eventType === 'on_llm_start') {
       return {
         type: 'status',
         data: {
           status: 'thinking',
-          message: 'AI is analyzing...',
+          message: '🤔 Analyzing PR and planning review strategy...',
         },
       };
     }
 
-    // LLM token (streaming AI response)
+    // LLM token (streaming AI response) - only if it's meaningful content
     if (eventType === 'on_llm_stream') {
       const content = event.data?.chunk?.content;
-      if (content && typeof content === 'string') {
+      if (content && typeof content === 'string' && content.trim().length > 0) {
         return {
           type: 'ai_token',
           data: {
@@ -343,8 +365,30 @@ export class ReviewService {
       return {
         type: 'status',
         data: {
-          status: 'ai_complete',
-          message: 'AI analysis complete',
+          status: 'thinking_complete',
+          message: '✅ Analysis step completed',
+        },
+      };
+    }
+
+    // Agent step start - only for meaningful steps
+    if (eventType === 'on_chain_start' && eventName === 'agent') {
+      return {
+        type: 'status',
+        data: {
+          status: 'agent_thinking',
+          message: '🧠 Agent is processing and deciding next action...',
+        },
+      };
+    }
+
+    // Tools step start
+    if (eventType === 'on_chain_start' && eventName === 'tools') {
+      return {
+        type: 'status',
+        data: {
+          status: 'tools_executing',
+          message: '⚙️ Executing analysis tools...',
         },
       };
     }
@@ -363,12 +407,91 @@ export class ReviewService {
     return displayNames[toolName] || toolName;
   }
 
-  private getStatusMessage(status: string): string {
-    const messages: Record<string, string> = {
-      agent: 'Agent is processing...',
-      llm: 'AI is analyzing...',
-      tool: 'Executing tool...',
+  private getToolStartMessage(toolName: string, input?: unknown): string {
+    const messages: Record<string, (input?: unknown) => string> = {
+      fetch_pr_changes: () => '📥 Fetching pull request changes from GitHub...',
+      security_checker: (input) => {
+        const code =
+          typeof input === 'object' && input !== null && 'code' in input
+            ? String(input.code).substring(0, 50)
+            : '';
+        return `🔒 Analyzing code for security vulnerabilities${code ? ` (${code}...)` : ''}...`;
+      },
+      code_analyzer: (input) => {
+        const code =
+          typeof input === 'object' && input !== null && 'code' in input
+            ? String(input.code).substring(0, 50)
+            : '';
+        return `📊 Analyzing code quality and best practices${code ? ` (${code}...)` : ''}...`;
+      },
+      performance_analyzer: (input) => {
+        const code =
+          typeof input === 'object' && input !== null && 'code' in input
+            ? String(input.code).substring(0, 50)
+            : '';
+        return `⚡ Analyzing performance and optimization opportunities${code ? ` (${code}...)` : ''}...`;
+      },
+      generate_report: () =>
+        '📝 Compiling all findings into comprehensive report...',
     };
-    return messages[status] || `Processing: ${status}`;
+
+    const getMessage = messages[toolName] || (() => `Executing ${toolName}...`);
+    return getMessage(input);
+  }
+
+  private getToolResultMessage(toolName: string, result: unknown): string {
+    try {
+      const parsedResult =
+        typeof result === 'string'
+          ? (JSON.parse(result) as Record<string, unknown>)
+          : (result as Record<string, unknown>);
+
+      switch (toolName) {
+        case 'fetch_pr_changes': {
+          const filesCount = (parsedResult?.filesCount as number) || 0;
+          const totalChanges = (parsedResult?.totalChanges as number) || 0;
+          return `✅ Fetched PR: ${filesCount} file(s) changed, ${totalChanges} total changes`;
+        }
+        case 'security_checker': {
+          const issuesFound = (parsedResult?.issuesFound as number) || 0;
+          const riskLevel = (parsedResult?.riskLevel as string) || 'low';
+          if (issuesFound === 0) {
+            return `✅ Security check: No vulnerabilities found (${riskLevel} risk)`;
+          }
+          return `⚠️ Security check: Found ${issuesFound} issue(s) - ${String(riskLevel).toUpperCase()} risk level`;
+        }
+        case 'code_analyzer': {
+          const lineCount = (parsedResult?.lineCount as number) || 0;
+          const suggestions = parsedResult?.suggestions as unknown[];
+          const suggestionsCount = Array.isArray(suggestions)
+            ? suggestions.length
+            : 0;
+          return `✅ Code quality: Analyzed ${lineCount} lines, ${suggestionsCount} suggestion(s)`;
+        }
+        case 'performance_analyzer': {
+          const issuesFound = (parsedResult?.issuesFound as number) || 0;
+          const rating =
+            (parsedResult?.rating as string) ||
+            (parsedResult?.overallRating as string) ||
+            'good';
+          if (issuesFound === 0) {
+            return `✅ Performance: No issues found (${rating} rating)`;
+          }
+          return `⚠️ Performance: Found ${issuesFound} issue(s) (${rating} rating)`;
+        }
+        case 'generate_report': {
+          const overallScore = (parsedResult?.overallScore as number) || 0;
+          const summary = parsedResult?.summary as
+            | { totalIssuesFound?: number }
+            | undefined;
+          const totalIssues = summary?.totalIssuesFound || 0;
+          return `✅ Report generated: Overall score ${overallScore}/100, ${totalIssues} total issue(s) found`;
+        }
+        default:
+          return `✅ ${this.getToolDisplayName(toolName)} completed`;
+      }
+    } catch {
+      return `✅ ${this.getToolDisplayName(toolName)} completed`;
+    }
   }
 }

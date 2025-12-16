@@ -1,98 +1,353 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# Code Review Agent Backend
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+An intelligent AI-powered code review agent that automatically analyzes GitHub pull requests for security vulnerabilities, performance issues, and code quality improvements. Built with NestJS and powered by LangGraph and Anthropic's Claude AI.
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+## 🎯 What Does This Agent Do?
 
-## Description
+The Code Review Agent is an autonomous AI system that performs comprehensive code reviews on GitHub pull requests. It:
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+- **Automatically fetches PR changes** from GitHub repositories
+- **Analyzes code** across multiple dimensions:
+  - 🔒 **Security**: Detects vulnerabilities like XSS, SQL injection, hardcoded credentials, and unsafe patterns
+  - ⚡ **Performance**: Identifies bottlenecks, inefficient patterns, and optimization opportunities
+  - 📝 **Code Quality**: Evaluates code structure, complexity, naming conventions, and best practices
+- **Generates comprehensive reports** with actionable recommendations
+- **Streams results in real-time** for better user experience (similar to Cursor platform)
+- **Provides prioritized feedback** with severity levels (CRITICAL, HIGH, MEDIUM, LOW)
 
-## Project setup
+### Review Process
 
-```bash
-$ pnpm install
+1. **Fetch PR Changes**: Retrieves all modified files and code diffs from the GitHub PR
+2. **Multi-Tool Analysis**: Each file is analyzed using specialized tools:
+   - Security Checker: Scans for security vulnerabilities
+   - Code Analyzer: Evaluates code quality and structure
+   - Performance Analyzer: Identifies performance issues
+3. **Report Generation**: Compiles all findings into a structured report with scores and recommendations
+4. **AI Summary**: Provides a final AI-generated summary with actionable insights
+
+## 🏗️ Architecture
+
+The application follows a **layered architecture** pattern using NestJS:
+
+```
+┌─────────────────────────────────────────────────┐
+│           Review Controller (API Layer)         │
+│  - Handles HTTP requests                        │
+│  - Supports both standard and streaming endpoints│
+└─────────────────┬───────────────────────────────┘
+                  │
+┌─────────────────▼───────────────────────────────┐
+│          Review Service (Business Logic)        │
+│  - Orchestrates review process                 │
+│  - Formats and transforms data                  │
+│  - Handles streaming event formatting          │
+└─────────────────┬───────────────────────────────┘
+                  │
+┌─────────────────▼───────────────────────────────┐
+│       Code Review Agent (AI Agent Layer)        │
+│  - LangGraph ReAct Agent                       │
+│  - Manages tool orchestration                  │
+│  - Handles streaming with streamEvents         │
+└─────────────────┬───────────────────────────────┘
+                  │
+      ┌───────────┼───────────┐
+      │           │           │
+┌─────▼───┐  ┌───▼────┐  ┌───▼──────────┐
+│  Tools  │  │  LLM   │  │ GitHub Service│
+│         │  │ Claude │  │              │
+│ - fetch │  │ 3.5    │  │ - PR Data    │
+│ - sec   │  │ Haiku  │  │ - File Diffs │
+│ - code  │  │        │  │              │
+│ - perf  │  │        │  │              │
+│ - report│  │        │  │              │
+└─────────┘  └────────┘  └──────────────┘
 ```
 
-## Compile and run the project
+### Key Components
 
-```bash
-# development
-$ pnpm run start
+#### 1. **Review Controller** (`review.controller.ts`)
 
-# watch mode
-$ pnpm run start:dev
+- RESTful API endpoints
+- Handles request/response formatting
+- Implements Server-Sent Events (SSE) for streaming
 
-# production mode
-$ pnpm run start:prod
+#### 2. **Review Service** (`review.service.ts`)
+
+- Business logic for review orchestration
+- Data transformation and extraction
+- Streaming event formatting
+- Parses LangChain messages into structured data
+
+#### 3. **Code Review Agent** (`code-review.agent.ts`)
+
+- LangGraph ReAct agent implementation
+- Tool orchestration and execution
+- Streaming support with `streamEvents`
+- System prompt and agent configuration
+
+#### 4. **Specialized Tools** (`agent/tools/`)
+
+- **fetch-pr-changes.tool.ts**: Fetches PR data from GitHub
+- **security-checker.tool.ts**: Analyzes code for security vulnerabilities
+- **code-analyzer.tool.ts**: Evaluates code quality metrics
+- **performance-analyzer.tool.ts**: Identifies performance issues
+- **generate-report.tool.ts**: Compiles findings into structured reports
+
+#### 5. **GitHub Service** (`github/github.service.ts`)
+
+- GitHub API integration using Octokit
+- PR data fetching
+- File filtering and code snippet extraction
+
+## 🛠️ Tech Stack
+
+### Core Framework
+
+- **[NestJS](https://nestjs.com/)** (v11.0.1) - Progressive Node.js framework
+  - Modular architecture
+  - Dependency injection
+  - Built-in TypeScript support
+
+### AI & Agent Framework
+
+- **[LangGraph](https://langchain-ai.github.io/langgraph/)** (v1.0.5) - Agent orchestration
+  - ReAct agent pattern
+  - Tool calling and execution
+  - Streaming support with `streamEvents`
+- **[LangChain Core](https://js.langchain.com/)** (v1.1.5) - LLM framework
+  - Tool definitions and schemas
+  - Message handling
+- **[@langchain/anthropic](https://js.langchain.com/docs/integrations/chat/anthropic)** (v1.3.0) - Anthropic integration
+  - Claude 3.5 Haiku model
+  - Streaming capabilities
+
+### External APIs
+
+- **[Octokit](https://octokit.github.io/)** (v22.0.1) - GitHub REST API client
+  - PR data fetching
+  - File diff retrieval
+
+### Validation & Schema
+
+- **[Zod](https://zod.dev/)** (v4.2.0) - Schema validation for tool inputs
+- **[class-validator](https://github.com/typestack/class-validator)** (v0.14.3) - DTO validation
+
+### Development Tools
+
+- **TypeScript** (v5.7.3) - Type-safe development
+- **ESLint** - Code linting
+- **Prettier** - Code formatting
+- **Jest** - Testing framework
+
+## 🚀 Features
+
+### ✨ Core Features
+
+- **Automated Code Review**: Comprehensive analysis of PR changes
+- **Multi-Dimensional Analysis**: Security, performance, and code quality
+- **Real-Time Streaming**: Server-Sent Events (SSE) for live updates
+- **Structured Reports**: JSON-formatted reports with scores and recommendations
+- **Prioritized Findings**: Issues categorized by severity
+- **File Filtering**: Automatically skips non-reviewable files (node_modules, dist, etc.)
+
+### 📡 Streaming Support
+
+The agent supports real-time streaming similar to Cursor platform:
+
+- **Tool Call Events**: Notifies when tools start executing
+- **Tool Result Events**: Streams tool results as they complete
+- **AI Token Streaming**: Real-time streaming of AI-generated text
+- **Status Updates**: Progress updates throughout the review process
+
+## 📡 API Endpoints
+
+### Standard Review (Non-Streaming)
+
+```http
+POST /api/review/github
+Content-Type: application/json
+
+{
+  "owner": "owner-name",
+  "repo": "repository-name",
+  "prNumber": 123
+}
 ```
 
-## Run tests
+**Response:**
 
-```bash
-# unit tests
-$ pnpm run test
-
-# e2e tests
-$ pnpm run test:e2e
-
-# test coverage
-$ pnpm run test:cov
+```json
+{
+  "success": true,
+  "review": {
+    "prInfo": {
+      "title": "PR Title",
+      "author": "username",
+      "filesCount": 5,
+      "totalChanges": 150,
+      "files": [...]
+    },
+    "report": {
+      "status": "completed",
+      "overallScore": 85,
+      "summary": {
+        "totalIssuesFound": 12,
+        "securityIssues": 2,
+        "performanceIssues": 3,
+        "codeQualityIssues": 7
+      },
+      "detailedFindings": {...},
+      "recommendations": [...]
+    },
+    "summary": "AI-generated summary..."
+  }
+}
 ```
 
-## Deployment
+### Streaming Review
 
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
+```http
+POST /api/review/github/stream
+Content-Type: application/json
 
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
-
-```bash
-$ pnpm install -g @nestjs/mau
-$ mau deploy
+{
+  "owner": "owner-name",
+  "repo": "repository-name",
+  "prNumber": 123
+}
 ```
 
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
+**Response:** Server-Sent Events (SSE) stream
 
-## Resources
+**Event Types:**
 
-Check out a few resources that may come in handy when working with NestJS:
+- `tool_call`: Tool execution started
+- `tool_result`: Tool execution completed
+- `ai_token`: Streaming AI response tokens
+- `status`: Status updates
+- `done`: Review completed
+- `error`: Error occurred
 
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
+**Example Event:**
 
-## Support
+```
+data: {"type":"tool_call","data":{"tool":"fetch_pr_changes","toolDisplayName":"Fetching PR Changes","status":"started","message":"Calling Fetching PR Changes..."}}
 
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
+data: {"type":"ai_token","data":{"content":"Based on my analysis"}}
 
-## Stay in touch
+data: {"type":"done","data":null}
+```
 
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
+## 🏃 Getting Started
 
-## License
+### Prerequisites
 
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+- Node.js (v18 or higher)
+- pnpm (or npm/yarn)
+- GitHub Personal Access Token
+- Anthropic API Key
+
+### Installation
+
+1. **Clone the repository**
+
+```bash
+git clone <repository-url>
+cd code-review-agent-backend
+```
+
+2. **Install dependencies**
+
+```bash
+pnpm install
+```
+
+3. **Configure environment variables**
+
+Create a `.env` file in the root directory:
+
+```env
+# Required
+ANTHROPIC_API_KEY=your_anthropic_api_key_here
+GITHUB_TOKEN=your_github_personal_access_token_here
+
+# Optional
+PORT=3000
+```
+
+4. **Run the application**
+
+```bash
+# Development mode (with hot reload)
+pnpm run start:dev
+
+# Production mode
+pnpm run build
+pnpm run start:prod
+```
+
+The server will start on `http://localhost:3000` (or the next available port).
+
+### Environment Variables
+
+| Variable            | Required | Description                                    |
+| ------------------- | -------- | ---------------------------------------------- |
+| `ANTHROPIC_API_KEY` | Yes      | Your Anthropic API key for Claude AI           |
+| `GITHUB_TOKEN`      | Yes      | GitHub Personal Access Token with `repo` scope |
+| `PORT`              | No       | Server port (default: 3000)                    |
+
+## 📁 Project Structure
+
+```
+src/
+├── agent/
+│   ├── code-review.agent.ts      # Main agent implementation
+│   └── tools/
+│       ├── fetch-pr-changes.tool.ts
+│       ├── security-checker.tool.ts
+│       ├── code-analyzer.tool.ts
+│       ├── performance-analyzer.tool.ts
+│       └── generate-report.tool.ts
+├── github/
+│   └── github.service.ts          # GitHub API integration
+├── review/
+│   ├── review.controller.ts       # API endpoints
+│   ├── review.service.ts          # Business logic
+│   └── review.dto.ts              # Data transfer objects
+├── app.module.ts                  # Application module
+└── main.ts                        # Application entry point
+```
+
+## 🧪 Testing
+
+```bash
+# Unit tests
+pnpm run test
+
+# E2E tests
+pnpm run test:e2e
+
+# Test coverage
+pnpm run test:cov
+```
+
+## 🔧 Development
+
+```bash
+# Format code
+pnpm run format
+
+# Lint code
+pnpm run lint
+
+# Build for production
+pnpm run build
+```
+
+## 📝 License
+
+UNLICENSED - Private project
+
+## 🤝 Contributing
+
+This is a private project. For questions or issues, please contact the maintainers.
